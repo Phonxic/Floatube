@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://www.youtube.com https://s.ytimg.com; frame-src https://www.youtube.com; style-src 'self'; img-src 'self' data:; connect-src 'self' https://www.youtube.com; object-src 'none'; base-uri 'none'">
+<title>Floatube</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<div class="resize-handle n" data-edge="n"></div><div class="resize-handle s" data-edge="s"></div>
+<div class="resize-handle e" data-edge="e"></div><div class="resize-handle w" data-edge="w"></div>
+<div class="resize-handle nw" data-edge="nw"></div><div class="resize-handle ne" data-edge="ne"></div>
+<div class="resize-handle sw" data-edge="sw"></div><div class="resize-handle se" data-edge="se"></div>
+<header id="titlebar">
+  <div class="brand" id="drag" title="拖曳以移動視窗"><img class="brand-mark" src="floatube.png" alt="" draggable="false"><strong>Floatube</strong><span class="tag">浮動播放</span></div>
+  <div class="window-actions">
+    <button id="fill" class="icon optional" title="填滿浮動視窗" aria-label="填滿浮動視窗">⛶</button>
+    <button id="collapse" class="icon" title="收合並暫停" aria-label="收合並暫停">⌃</button>
+    <button id="minimize" class="icon optional" title="最小化並暫停" aria-label="最小化並暫停">−</button>
+    <button id="close" class="icon close" title="關閉" aria-label="關閉">×</button>
+  </div>
+</header>
+<div id="cc-overlay" hidden aria-hidden="true"></div>
+<button id="restore-view" title="恢復操作介面（Esc）" aria-label="恢復操作介面">↙ 還原</button>
+<main>
+  <form id="load-form">
+    <label class="sr-only" for="url">YouTube 影片網址</label>
+    <div class="url-wrap"><span class="link-icon">↗</span><input id="url" type="text" placeholder="貼上 YouTube 影片網址" autocomplete="off" spellcheck="false"></div>
+    <button class="primary" type="submit">載入</button>
+  </form>
+  <section class="stage" aria-label="YouTube 播放器">
+    <div id="empty">
+      <div class="empty-play">▶</div>
+      <h1>留一個角落，給喜歡的影片。</h1>
+      <p>貼上網址，讓 YouTube 陪你工作。<br>字幕與播放設定，直接使用原本的播放器。</p>
+      <button id="sample" class="sample">試播範例 <span>↗</span></button>
+    </div>
+    <div id="player-wrap" hidden><div id="player"></div></div>
+  </section>
+  <div class="info-line"><span id="status-dot"></span><p id="status" role="status" aria-live="polite">準備好了，貼上影片網址即可開始。</p><button id="external" disabled title="在預設瀏覽器開啟影片">在 YouTube 開啟 ↗</button></div>
+  <section class="settings" aria-label="視窗設定">
+    <div class="setting-row">
+      <div><span class="setting-label">不透明度</span><span class="setting-hint">影片與字幕一起調整</span></div>
+      <div class="opacity-controls"><input id="opacity" aria-label="不透明度" type="range" min="35" max="100" value="100"><output id="opacity-value" for="opacity">100%</output></div>
+    </div>
+    <div class="setting-row bottom-row">
+      <div class="dock-control"><span class="setting-label">停靠</span><div class="segments" role="group" aria-label="停靠位置"><button data-dock="float" class="active" aria-pressed="true">自由</button><button data-dock="left" aria-pressed="false">左側</button><button data-dock="right" aria-pressed="false">右側</button><button data-dock="top" aria-pressed="false">頂端</button><button data-dock="bottom" aria-pressed="false">底部</button></div></div>
+      <button id="pin" class="pin active" aria-pressed="true">● 保持置頂</button>
+    </div>
+  </section>
+  <footer><span>拖曳標題列移動 · 拖曳邊緣縮放</span><span>收合時暫停播放</span></footer>
+</main>
+</body>
+</html>
+
+

@@ -1,0 +1,22 @@
+# Local builds and runtime/user data
+app/
+packages/
+downloads/
+releases/
+checks/
+work/
+Data/
+**/Data/
+**/bin/
+**/obj/
+.build/
+.vs/
+PROGRESS.md
+使用說明.md
+啟動 Floatube.lnk
+*.user
+*.suo
+*.log
+*.zip
+*.cab
+__pycache__/

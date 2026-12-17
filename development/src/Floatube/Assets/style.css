@@ -81,11 +81,6 @@ body.fullscreen-player{border:0}
 .fullscreen-player .settings,.fullscreen-player footer,.fullscreen-player .resize-handle{display:none}
 .fullscreen-player main{padding:0}
 .fullscreen-player .stage{position:fixed;inset:0;border:0;border-radius:0;min-height:0}
-#restore-view{display:none;position:fixed;right:8px;top:8px;z-index:10000;
-  padding:6px 9px;border:1px solid #536573;border-radius:6px;
-  background:#1b2530;color:#d6e8e2;font-size:11px;opacity:.35}
-.fullscreen-player #restore-view{display:block}
-#restore-view:hover,#restore-view:focus-visible{opacity:1}
 @media(max-width:520px){
   .dock-control{gap:7px}
   .segments button{padding:5px 6px}

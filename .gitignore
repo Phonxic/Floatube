@@ -20,3 +20,14 @@ PROGRESS.md
 *.zip
 *.cab
 __pycache__/
+
+/development/cache/
+/development/builds/
+/development/verification/
+/development/archives/
+/development/docs/internal/
+*.exe
+*.sha256
+*.lnk
+
+*-result.json

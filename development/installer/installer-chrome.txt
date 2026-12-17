@@ -1,0 +1,20 @@
+﻿Floatube Chrome 擴充功能（安裝版）
+
+若已在安裝精靈勾選「設定 Chrome 與 Floatube 的連接」，本機連接已設定。
+你原本若已載入同一個 Floatube 擴充功能，原工具列圖示可直接繼續使用。
+
+第一次使用：
+1. 開啟「開始」功能表的「Floatube → Chrome 擴充功能資料夾」。
+2. Chrome 網址列輸入 chrome://extensions，開啟「開發人員模式」。
+3. 按「載入未封裝項目」，選取剛才開啟的 extension 資料夾。
+4. 點 Chrome 拼圖圖示，將 Floatube 固定到工具列。
+5. 開啟 YouTube 影片後，點 Floatube 圖示。
+
+將接續目前播放時間，優先使用執行中的 Floatube 視窗；未執行時才啟動。
+若 YouTube 阻擋自動播放，請在浮動播放器補按播放鍵。
+Chrome 與 Floatube 的登入狀態、字幕語言設定分開。
+禁止嵌入或受限制的影片仍可能需要回 YouTube 播放。
+
+若安裝時未設定連接，可到安裝資料夾的「Chrome擴充功能」中執行
+「安裝連接.cmd」。之後搬移程式，需重新設定連接。
+這是可自行載入的開發版，尚未提交 Chrome 線上應用程式商店。

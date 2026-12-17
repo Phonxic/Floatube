@@ -1,0 +1,22 @@
+﻿Floatube Chrome 擴充功能 0.1.0
+
+需要搭配此包的 Floatube v0.3.1。先完整解壓整個 ZIP。
+1. 雙擊「安裝連接.cmd」。只設定目前 Windows 使用者，不需管理員。
+2. Chrome 網址列輸入 chrome://extensions，開啟右上角「開發人員模式」。
+3. 按「載入未封裝項目」，選取本資料夾內的 extension 資料夾。
+4. 點 Chrome 拼圖圖示，將 Floatube 固定到工具列。
+5. 開啟 YouTube 影片，點 Floatube 圖示。
+
+會接續目前時間。原頁面正在播放時，會在 Floatube 啟動後暫停原影片；
+若 YouTube 阻擋自動播放，請在小視窗按播放。
+優先使用已開啟視窗，沒有執行時才開新視窗。桌面版的 CC、置頂、透明度、停靠與填滿小視窗可照常使用。
+Chrome 登入狀態與桌面版分開，字幕語言仍需在 Floatube 播放器內選取。
+禁止嵌入、會員／私人等影片可能無法在 Floatube 播放，請回 YouTube。
+
+擴充功能只在點圖示時讀目前分頁與影片時間，不收集瀏覽紀錄，不上傳網址。
+權限：activeTab（目前分頁）、scripting（讀取時間及成功後暫停原影片）、
+nativeMessaging（與本機 Floatube 連接）。沒有所有網站永久讀取權限。
+
+搬動整個資料夾後，重新執行「安裝連接.cmd」；Chrome 也可能需要重新載入 extension。
+移除：先執行「移除連接.cmd」，再到 chrome://extensions 移除 Floatube。
+這是可自行載入的開發版，尚未提交 Chrome 線上應用程式商店。

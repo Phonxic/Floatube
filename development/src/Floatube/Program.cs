@@ -13,11 +13,50 @@ internal static class Program
     [STAThread]
     static void Main(string[] args)
     {
+        if (args.Length > 0 && args[0].StartsWith("chrome-extension://", StringComparison.Ordinal))
+        {
+            Environment.ExitCode = NativeHost.Run(args[0]);
+            return;
+        }
+        VideoLink? startupVideo = null;
+        int urlIndex = Array.IndexOf(args, "--url");
+        if (urlIndex >= 0 && (urlIndex + 1 >= args.Length || !VideoLink.TryParse(args[urlIndex + 1], out startupVideo)))
+        {
+            MessageBox.Show("請使用有效的 YouTube 影片網址。", "Floatube");
+            Environment.ExitCode = 1;
+            return;
+        }
         ApplicationConfiguration.Initialize();
         AppDomain.CurrentDomain.UnhandledException += (_, e) => File.AppendAllText(
             Path.Combine(AppContext.BaseDirectory, "crash.log"), e.ExceptionObject + Environment.NewLine);
-        bool test = args.Contains("--self-test");
-        Application.Run(new PlayerWindow(test));
+        bool closeTest = args.Contains("--self-test-fill-close");
+        bool test = args.Contains("--self-test") || closeTest;
+        if (test)
+        {
+            Application.Run(new PlayerWindow(true, testClose: closeTest));
+            return;
+        }
+        using var singleton = new Mutex(false, PlayerInstance.MutexName);
+        bool owner;
+        try { owner = singleton.WaitOne(0); }
+        catch (AbandonedMutexException) { owner = true; }
+        if (!owner)
+        {
+            try
+            {
+                for (int attempt = 0; attempt < 200; attempt++)
+                {
+                    if (PlayerInstance.TryForward(startupVideo, args.Contains("--play"), out _)) return;
+                    Thread.Sleep(50);
+                }
+                MessageBox.Show("執行中的 Floatube 尚未就緒，請稍後再試。", "Floatube");
+            }
+            catch (IOException e) { MessageBox.Show(e.Message, "Floatube"); }
+            Environment.ExitCode = 1;
+            return;
+        }
+        try { Application.Run(new PlayerWindow(false, startupVideo, args.Contains("--play"))); }
+        finally { singleton.ReleaseMutex(); }
     }
 }
 
@@ -38,17 +77,26 @@ internal sealed class PlayerWindow : Form
     readonly WebView2 browser = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(17, 21, 27) };
     readonly string data = Path.Combine(AppContext.BaseDirectory, "Data");
     readonly bool selfTest;
+    readonly bool testFillClose;
+    bool startupPlay;
     Preferences preferences = new();
-    bool ready, collapsed, changingBounds, fullScreen;
+    bool ready, collapsed, changingBounds, fullScreen, fillBeforeCollapse;
+    nint instanceWindow;
+    FillToolbar? fillToolbar;
+    bool syncingToolbar;
+    Rectangle? preToolbarBounds;
     Rectangle expanded; Point? dragStart; Point dragLocation; Rectangle resizeBounds; string resizeEdge = "";
     string dockSide = "float";
     VideoLink? currentVideo;
     readonly TaskCompletionSource pageReady = new();
     readonly TaskCompletionSource browserReady = new();
 
-    public PlayerWindow(bool test)
+    public PlayerWindow(bool test, VideoLink? startupVideo = null, bool play = false, bool testClose = false)
     {
         selfTest = test;
+        testFillClose = testClose;
+        currentVideo = startupVideo;
+        startupPlay = play;
         Directory.CreateDirectory(data);
         if (!test)
         {
@@ -77,7 +125,11 @@ internal sealed class PlayerWindow : Form
         Shown += async (_, _) =>
         {
             await InitializeBrowser();
-            if (selfTest) await RunSelfTests();
+            if (selfTest)
+            {
+                if (testFillClose) await RunFillCloseTest();
+                else await RunSelfTests();
+            }
         };
         ResizeEnd += (_, _) =>
         {
@@ -95,7 +147,65 @@ internal sealed class PlayerWindow : Form
             try { File.WriteAllText(Path.Combine(data, "settings.json"), JsonSerializer.Serialize(preferences, new JsonSerializerOptions { WriteIndented = true })); }
             catch (IOException e) { Log("settings-save-failed", e.Message); }
         };
-        SizeChanged += (_, _) => { if (WindowState == FormWindowState.Minimized && ready) Send(new { type = "pause" }); };
+        SizeChanged += (_, _) => {
+            if (WindowState == FormWindowState.Minimized && ready) Send(new { type = "pause" });
+            SyncFillToolbar();
+        };
+        LocationChanged += (_, _) => SyncFillToolbar();
+        VisibleChanged += (_, _) => SyncFillToolbar();
+        DpiChanged += (_, _) => SyncFillToolbar();
+        FormClosed += (_, _) => fillToolbar?.Dispose();
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        if (!selfTest)
+        {
+            instanceWindow = Handle;
+            PlayerInstance.Publish(instanceWindow);
+        }
+    }
+
+    protected override void OnHandleDestroyed(EventArgs e)
+    {
+        if (instanceWindow != 0)
+        {
+            PlayerInstance.Unpublish(instanceWindow);
+            instanceWindow = 0;
+        }
+        base.OnHandleDestroyed(e);
+    }
+
+    protected override void WndProc(ref Message message)
+    {
+        if (message.Msg == PlayerInstance.CopyDataMessage)
+        {
+            if (PlayerInstance.TryRead(message.LParam, out var video, out bool play))
+            {
+                AcceptExternalVideo(video, play);
+                message.Result = 1;
+            }
+            else message.Result = 0;
+            return;
+        }
+        base.WndProc(ref message);
+    }
+
+    void AcceptExternalVideo(VideoLink? video, bool play)
+    {
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        if (collapsed) ToggleCollapse();
+        Show();
+        BringToFront();
+        Activate();
+        if (video is not null)
+        {
+            currentVideo = video;
+            startupPlay = play;
+            Send(new { type = "video", id = video.Id, start = video.Start, play });
+            Log("external-video", $"{video.Id} start={video.Start} play={play}");
+        }
     }
 
     int U(int value) => (int)Math.Round(value * DeviceDpi / 96.0);
@@ -213,6 +323,11 @@ internal sealed class PlayerWindow : Form
                     SetDock(preferences.Dock);
                     PushState();
                     pageReady.TrySetResult();
+                    if (currentVideo is not null)
+                    {
+                        Send(new { type = "video", id = currentVideo.Id, start = currentVideo.Start, play = startupPlay });
+                        Log("startup-video", $"{currentVideo.Id} start={currentVideo.Start} play={startupPlay}");
+                    }
                     break;
                 case "load":
                     if (!VideoLink.TryParse(message.GetProperty("url").GetString() ?? "", out var video))
@@ -232,14 +347,11 @@ internal sealed class PlayerWindow : Form
                     PushState(); Log("pin", TopMost.ToString());
                     break;
                 case "dock": SetDock(message.GetProperty("value").GetString() ?? "float"); break;
-                case "collapse": ToggleCollapse(); break;
+                case "collapse": HandleWindowCommand(command); break;
                 case "fill": SetFullScreen(!fullScreen); break;
                 case "restore":
-                    SetFullScreen(false);
-                    Send(new { type = "leave-browser-fullscreen" });
-                    break;
-                case "minimize": Send(new { type = "pause" }); WindowState = FormWindowState.Minimized; break;
-                case "close": Close(); break;
+                case "minimize":
+                case "close": HandleWindowCommand(command); break;
                 case "drag-start":
                     dragStart = Cursor.Position;
                     dragLocation = Location;
@@ -328,12 +440,73 @@ internal sealed class PlayerWindow : Form
         PushState(); Log("dock", side);
     }
 
+    void HandleWindowCommand(string command)
+    {
+        switch (command) {
+            case "restore":
+                SetFullScreen(false);
+                Send(new { type = "leave-browser-fullscreen" });
+                break;
+            case "collapse": ToggleCollapse(); break;
+            case "minimize": Send(new { type = "pause" }); WindowState = FormWindowState.Minimized; break;
+            case "close": Close(); break;
+        }
+    }
+
+    void SyncFillToolbar()
+    {
+        if (syncingToolbar || IsDisposed) return;
+        syncingToolbar = true;
+        try {
+            if (!fullScreen || collapsed || WindowState == FormWindowState.Minimized || !Visible) {
+                fillToolbar?.Hide();
+                return;
+            }
+            fillToolbar ??= new FillToolbar(HandleWindowCommand);
+            fillToolbar.ScaleFor(DeviceDpi);
+            fillToolbar.Opacity = Opacity;
+            fillToolbar.TopMost = TopMost;
+            var work = Screen.FromRectangle(Bounds).WorkingArea;
+            if (!fillToolbar.PlaceOutside(Bounds, work)) {
+                // If the player occupies every edge, make one strip of room.
+                preToolbarBounds ??= Bounds;
+                Bounds = new Rectangle(Left, work.Top + fillToolbar.Height,
+                    Width, Math.Min(Height, work.Height - fillToolbar.Height));
+                fillToolbar.PlaceOutside(Bounds, work);
+            }
+            if (!fillToolbar.Visible) fillToolbar.Show(this);
+        }
+        finally { syncingToolbar = false; }
+    }
+
+    async Task CaptureFillPreview()
+    {
+        using var stream = new MemoryStream();
+        await browser.CoreWebView2.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, stream);
+        stream.Position = 0;
+        using var player = Image.FromStream(stream);
+        var area = Rectangle.Union(Bounds, fillToolbar!.Bounds);
+        using var preview = new Bitmap(area.Width, area.Height);
+        using var graphics = Graphics.FromImage(preview);
+        graphics.Clear(Color.FromArgb(38, 44, 53));
+        graphics.DrawImage(player, Left-area.Left, Top-area.Top, Width, Height);
+        using var toolbar = new Bitmap(fillToolbar.Width, fillToolbar.Height);
+        fillToolbar.DrawToBitmap(toolbar, new Rectangle(Point.Empty, toolbar.Size));
+        graphics.DrawImageUnscaled(toolbar, fillToolbar.Left-area.Left, fillToolbar.Top-area.Top);
+        preview.Save(Path.Combine(data, "fill-controls-preview.png"));
+    }
+
     void SetFullScreen(bool enabled)
     {
         if (enabled == fullScreen) return;
         // Keep both the native bounds and the existing iframe unchanged.
         // Expand its normal playback layout, retaining YouTube's caption layer.
         fullScreen = enabled;
+        if (!enabled && preToolbarBounds is Rectangle original) {
+            preToolbarBounds = null;
+            Bounds = original;
+        }
+        SyncFillToolbar();
         PushState();
         Log("window-fill", $"{enabled} {Width}x{Height}");
     }
@@ -343,6 +516,8 @@ internal sealed class PlayerWindow : Form
         changingBounds = true;
         if (!collapsed)
         {
+            fillBeforeCollapse = fullScreen;
+            if (fullScreen) SetFullScreen(false);
             Send(new { type = "pause" });
             expanded = Bounds;
             collapsed = true;
@@ -360,6 +535,11 @@ internal sealed class PlayerWindow : Form
         }
         changingBounds = false;
         SetDock(dockSide);
+        if (!collapsed && fillBeforeCollapse)
+        {
+            fillBeforeCollapse = false;
+            SetFullScreen(true);
+        }
         PushState(); Log("collapsed", collapsed.ToString());
     }
 
@@ -387,6 +567,18 @@ internal sealed class PlayerWindow : Form
     {
         try { File.AppendAllText(Path.Combine(data, selfTest ? "self-test-session.log" : "session.log"), $"{DateTimeOffset.Now:O} {kind} {detail}{Environment.NewLine}"); }
         catch (IOException) { }
+    }
+
+    async Task RunFillCloseTest()
+    {
+        await browserReady.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        await pageReady.Task.WaitAsync(TimeSpan.FromSeconds(20));
+        SetFullScreen(true);
+        await Task.Delay(150);
+        FormClosing += (_, _) => File.WriteAllText(Path.Combine(data, "fill-close-test.json"),
+            JsonSerializer.Serialize(new { pass = fullScreen, closedFromFill = true }));
+        try { fillToolbar!.ClickAction("close"); }
+        catch (Exception) when (IsDisposed || Disposing) { }
     }
 
     async Task RunSelfTests()
@@ -459,13 +651,12 @@ internal sealed class PlayerWindow : Form
                     const frame = document.querySelector('#player'), rect = frame.getBoundingClientRect();
                     return {sameFrame: frame === window.fillFixture,
                         fillsViewport: Math.abs(rect.width - innerWidth) < 1 && Math.abs(rect.height - innerHeight) < 1,
-                        normalBrowserMode: document.fullscreenElement === null,
-                        restoreVisible: getComputedStyle(document.querySelector('#restore-view')).display !== 'none'};
+                        normalBrowserMode: document.fullscreenElement === null};
                 })()
                 """));
             Check("Fill retains same iframe and playback context", fillLayout.RootElement.GetProperty("sameFrame").GetBoolean());
             Check("Fill iframe covers small viewport", fillLayout.RootElement.GetProperty("fillsViewport").GetBoolean());
-            Check("Fill avoids browser fullscreen and offers restore", fillLayout.RootElement.GetProperty("normalBrowserMode").GetBoolean() && fillLayout.RootElement.GetProperty("restoreVisible").GetBoolean());
+            Check("Fill avoids browser fullscreen and offers restore", fillLayout.RootElement.GetProperty("normalBrowserMode").GetBoolean() && fillToolbar?.Visible == true);
             await browser.CoreWebView2.ExecuteScriptAsync("""
                 window.dispatchEvent(new MessageEvent('message', {origin:'https://www.youtube.com',
                     source:document.querySelector('#player').contentWindow,
@@ -473,6 +664,33 @@ internal sealed class PlayerWindow : Form
                 """);
             var ccShown = await browser.CoreWebView2.ExecuteScriptAsync("document.querySelector('#cc-overlay').textContent === '字幕測試' && !document.querySelector('#cc-overlay').hidden");
             Check("Fill displays active YouTube captions", ccShown == "true");
+            Size = new Size(U(460), U(470));
+            await Task.Delay(150);
+            Check("Native fill toolbar lies outside video at minimum size", fillToolbar!.Visible && !Bounds.IntersectsWith(fillToolbar.Bounds));
+            Check("Native fill toolbar protrudes above player", fillToolbar.Bounds.Bottom == Top);
+            await CaptureFillPreview();
+            var smallBounds = Bounds;
+            Location = new Point(Left-9, Top-9);
+            Check("Native fill toolbar follows player movement", fillToolbar.Bounds.Bottom == Top && !Bounds.IntersectsWith(fillToolbar.Bounds));
+            var workForToolbar = Screen.FromRectangle(Bounds).WorkingArea;
+            Location = new Point(Left, workForToolbar.Top);
+            Check("Screen-top fallback remains outside video", !Bounds.IntersectsWith(fillToolbar.Bounds) && workForToolbar.Contains(fillToolbar.Bounds));
+            Bounds = normalBounds;
+            fillToolbar.ClickAction("restore");
+            await Task.Delay(150);
+            Check("Native restore hides external toolbar", !fullScreen && !fillToolbar.Visible);
+            SetFullScreen(true);
+            fillToolbar.ClickAction("collapse");
+            await Task.Delay(150);
+            Check("Fill collapse button restores compact titlebar", collapsed && !fullScreen && Height == U(54) && !fillToolbar.Visible);
+            await browser.CoreWebView2.ExecuteScriptAsync("document.getElementById('collapse').click()");
+            await Task.Delay(150);
+            Check("Expand returns to filled player without changing opacity", !collapsed && fullScreen && Bounds == normalBounds && Math.Abs(Opacity-.55)<.01 && fillToolbar.Visible);
+            fillToolbar.ClickAction("minimize");
+            await Task.Delay(150);
+            Check("Fill minimize button minimizes native window", WindowState == FormWindowState.Minimized && fullScreen && !fillToolbar.Visible);
+            WindowState = FormWindowState.Normal;
+            Check("Restoring minimized fill retains fill mode", fullScreen && Bounds == normalBounds && fillToolbar.Visible);
             await browser.CoreWebView2.ExecuteScriptAsync("""
                 window.dispatchEvent(new MessageEvent('message', {origin:'https://untrusted.example',
                     source:document.querySelector('#player').contentWindow,
@@ -513,9 +731,18 @@ internal sealed class PlayerWindow : Form
                     actualBrowser.StartsWith(Path.Combine(AppContext.BaseDirectory, "WebView2Runtime") +
                         Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
             }
+            var beforeExternal = Bounds;
+            preferences.Opacity = 55; Opacity = .55;
+            ToggleCollapse();
+            AcceptExternalVideo(null, false);
+            Check("External request expands collapsed window", !collapsed && Bounds == beforeExternal);
+            Check("External request preserves opacity and pin", Math.Abs(Opacity - .55) < .01 && TopMost);
+            WindowState = FormWindowState.Minimized;
+            AcceptExternalVideo(null, false);
+            Check("External request restores minimized window", WindowState == FormWindowState.Normal);
         }
         catch (Exception e) { results.Add(new { name = "exception", pass = false, detail = e.ToString() }); }
-        var path = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "checks", "self-test.json"));
+        var path = Path.Combine(data, "self-test.json");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, JsonSerializer.Serialize(results, new JsonSerializerOptions { WriteIndented = true }));
         Environment.ExitCode = results.Any(r => JsonSerializer.Serialize(r).Contains("\"pass\":false")) ? 1 : 0;

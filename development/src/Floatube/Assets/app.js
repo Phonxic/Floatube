@@ -32,13 +32,13 @@ function loadVideo(video) {
   $('player-wrap').hidden = false;
   // Give the native surface a frame to show the iframe before requesting playback.
   if (player) {
-    if (playerReady) player.cueVideoById({ videoId: video.id, startSeconds: video.start });
+    if (playerReady) player[video.play ? 'loadVideoById' : 'cueVideoById']({ videoId: video.id, startSeconds: video.start });
     return;
   }
   player = new YT.Player('player', {
     videoId: video.id,
     playerVars: {
-      autoplay: 0, start: video.start, controls: 1, playsinline: 1,
+      autoplay: video.play ? 1 : 0, start: video.start, controls: 1, playsinline: 1,
       cc_load_policy: 1, cc_lang_pref: 'zh-Hant',
       origin: location.origin, widget_referrer: location.origin + '/',
       rel: 0
@@ -48,8 +48,8 @@ function loadVideo(video) {
         clearTimeout(loadingTimer);
         notice('播放器已就緒，按影片中央的播放鍵。字幕可用 CC／齒輪選單調整。');
         diagnostic({ event: 'ready', id: selectedId });
-        if (pending && (pending.id !== video.id || pending.start !== video.start))
-          event.target.cueVideoById({ videoId: pending.id, startSeconds: pending.start });
+        if (pending && (pending.id !== video.id || pending.start !== video.start || !!pending.play !== !!video.play))
+          event.target[pending.play ? 'loadVideoById' : 'cueVideoById']({ videoId: pending.id, startSeconds: pending.start });
       },
       onStateChange(event) {
         clearTimeout(loadingTimer);
@@ -118,7 +118,7 @@ window.chrome.webview.addEventListener('message', event => {
     case 'leave-browser-fullscreen':
       if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
       break;
-    case 'video': loadVideo(message); break;
+    case 'video': $('url').value = `https://www.youtube.com/watch?v=${message.id}&t=${message.start}`; loadVideo(message); break;
     case 'notice': notice(message.text, !!message.error); break;
     case 'pause': if (player?.pauseVideo) player.pauseVideo(); break;
   }
@@ -155,7 +155,7 @@ function finishDrag(event) {
 $('drag').addEventListener('pointerup', finishDrag);
 $('drag').addEventListener('pointercancel', finishDrag);
 $('drag').addEventListener('lostpointercapture', finishDrag);
-$('restore-view').addEventListener('click', () => host({ type: 'restore' }));
+
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && document.body.classList.contains('fullscreen-player')) {
     event.preventDefault(); host({ type: 'restore' });
